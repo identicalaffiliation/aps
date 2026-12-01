@@ -1,5 +1,7 @@
 package domain
 
+import "fmt"
+
 const (
 	Created Status = iota
 	InBuffer
@@ -44,4 +46,19 @@ func (r *Request) MarkServed(t float64) {
 func (r *Request) Reject(t float64) {
 	r.Status = Rejected
 	r.FinishedAt = t
+}
+
+func (r *Request) Label() string {
+	return fmt.Sprintf("И%d-%d", r.SourceID, r.Number)
+}
+
+// Incident is the recorded result of a completed simulated alarm.
+type Incident struct {
+	RequestID     int
+	SourceID      int
+	RequestNumber int
+	DeviceID      int
+	Type          string
+	ObjectID      string
+	RegisteredAt  float64
 }

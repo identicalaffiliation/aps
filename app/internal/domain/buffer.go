@@ -1,7 +1,5 @@
 package domain
 
-import "math"
-
 type Buffer struct {
 	slots []*Request
 }
@@ -44,22 +42,14 @@ func (b *Buffer) RemoveAt(at int) *Request {
 }
 
 func (b *Buffer) FindOldestSlot() int {
-	m := math.MaxFloat64
-	seenAt := map[float64]int{}
-	for i, v := range b.slots {
-		if v == nil {
+	oldest := -1
+	for i, request := range b.slots {
+		if request == nil {
 			continue
 		}
-
-		m = min(v.BufferedAt, m)
-		if _, ok := seenAt[m]; !ok {
-			seenAt[m] = i
+		if oldest == -1 || request.BufferedAt < b.slots[oldest].BufferedAt {
+			oldest = i
 		}
 	}
-
-	if _, ok := seenAt[m]; !ok {
-		return -1
-	}
-
-	return seenAt[m]
+	return oldest
 }

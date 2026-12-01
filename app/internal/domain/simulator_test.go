@@ -2,6 +2,7 @@ package domain
 
 import (
 	"math"
+	"reflect"
 	"testing"
 )
 
@@ -73,6 +74,14 @@ func TestSimulator_HappyFlow(t *testing.T) {
 	if sim.Step() {
 		t.Fatal("third Step() returned true, want empty calendar")
 	}
+
+	result := sim.Results()
+	if result.Total.Generated != 1 || result.Total.Served != 1 || result.Total.AvgTimeInBuffer != 0 {
+		t.Fatalf("unexpected totals after completion: %+v", result.Total)
+	}
+	if got := result.Devices[0].Utilization; math.Abs(got-2.70/finishAt) > tolerance {
+		t.Fatalf("P1 utilization = %g, want approximately %g", got, 2.70/finishAt)
+	}
 }
 
 func TestSimulator_OverflowThenService(t *testing.T) {
@@ -82,7 +91,7 @@ func TestSimulator_OverflowThenService(t *testing.T) {
 		arrivalAt = 10.00
 		p2EndAt   = 11.10
 		p1EndAt   = 12.40
-		newEndAt  = 13.80
+		newEndAt  = 12.90
 		tolerance = 1e-9
 	)
 
@@ -112,6 +121,7 @@ func TestSimulator_OverflowThenService(t *testing.T) {
 	pd := NewPlacementDispatcher(buf)
 	sd := NewSelectionDispatcher(buf, p1, p2)
 	sim := NewSimulator(calendar, pd, sd)
+	sim.serviceDuration = func() float64 { return 1.80 }
 
 	if !sim.Step() {
 		t.Fatal("first Step() returned false, want generation")
@@ -119,6 +129,10 @@ func TestSimulator_OverflowThenService(t *testing.T) {
 	if oldest.Status != Rejected || oldest.FinishedAt != arrivalAt {
 		t.Fatalf("oldest request: status = %v, finished at = %g, want Rejected at %g",
 			oldest.Status, oldest.FinishedAt, arrivalAt)
+	}
+
+	if len(sim.Incidents()) != 0 {
+		t.Fatal("evicting an alarm registered an incident")
 	}
 
 	incoming := buf.slots[0]
@@ -155,5 +169,76 @@ func TestSimulator_OverflowThenService(t *testing.T) {
 	}
 	if math.Abs(p2.EndAt-newEndAt) > tolerance {
 		t.Fatalf("P2 end time = %g, want approximately %g", p2.EndAt, newEndAt)
+	}
+	incidents := sim.Incidents()
+	if len(incidents) != 1 || incidents[0].RequestNumber != previous.Number ||
+		incidents[0].DeviceID != p2.ID || incidents[0].RegisteredAt != p2EndAt {
+		t.Fatalf("incidents = %+v, want only the previous alarm completed by P2", incidents)
+	}
+}
+
+func TestSimulator_ConfiguredRun(t *testing.T) {
+	t.Parallel()
+
+	cfg := SimulationConfig{
+		Sources: []SourceConfig{
+			{Lambda: 8, AlarmType: "неисправность", ObjectID: "датчик-1"},
+			{Lambda: 7, AlarmType: "нарушение", ObjectID: "СКУД-2"},
+		},
+		DeviceCount: 1, BufferCapacity: 1, ServiceMin: 1, ServiceMax: 2,
+		RequestsLimit: 100, Seed: 42,
+	}
+	automatic, err := NewConfiguredSimulator(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepwise, err := NewConfiguredSimulator(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for lastTime := 0.0; ; {
+		step, ok := stepwise.StepWithSnapshot()
+		if !ok {
+			break
+		}
+		if step.Time < lastTime {
+			t.Fatalf("model clock moved backwards: %g after %g", step.Time, lastTime)
+		}
+		lastTime = step.Time
+
+		if step.Total.Generated == cfg.RequestsLimit {
+			for _, event := range step.Calendar {
+				if event.Status == Generation {
+					t.Fatalf("pending arrival after reaching the limit: %+v", event)
+				}
+			}
+		}
+	}
+
+	got := stepwise.Results()
+	if want := automatic.RunAuto(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stepwise results differ from automatic run: got %+v, want %+v", got, want)
+	}
+	if got.Total.Generated != cfg.RequestsLimit || got.Total.Rejected == 0 || got.Total.Served == 0 {
+		t.Fatalf("unexpected totals: %+v", got.Total)
+	}
+	for _, source := range append(got.Sources, got.Total) {
+		if source.Generated != source.Served+source.Rejected {
+			t.Errorf("request counts do not balance: %+v", source)
+		}
+	}
+	incidents := stepwise.Incidents()
+	if len(incidents) != got.Total.Served {
+		t.Fatalf("registered %d incidents, want %d served alarms", len(incidents), got.Total.Served)
+	}
+	for _, incident := range incidents {
+		source := cfg.Sources[incident.SourceID-1]
+		if incident.Type != source.AlarmType || incident.ObjectID != source.ObjectID {
+			t.Errorf("incident metadata does not match its simulated source: %+v", incident)
+		}
+	}
+	if stepwise.sd.Buf.FindOccupiedSlot(0) != -1 || !stepwise.sd.Devices[0].IsFree() {
+		t.Fatal("run ended before the buffer and device were drained")
 	}
 }

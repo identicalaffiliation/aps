@@ -20,10 +20,6 @@ func (pd *PlacementDispatcher) Place(r *Request, t float64) (int, *Request) {
 		evicted.Reject(t)
 	}
 
-	// [1, 2, 3]
-	// [1, nil, 3]
-	// [1, 4, 3]
-
 	r.MarkBuffered(t)
 	pd.buf.PutAt(r, freeAt)
 	pd.pointer = (freeAt + 1) % len(pd.buf.slots)
@@ -46,18 +42,29 @@ func NewSelectionDispatcher(buf *Buffer, devices ...*Device) *SelectionDispatche
 }
 
 func (sd *SelectionDispatcher) DispatchOne(now, duration float64) (*Device, float64) {
+	device, slot := sd.nextAssignment()
+	if device == nil {
+		return nil, 0
+	}
+	_, endAt := sd.startAssignment(device, slot, now, duration)
+	return device, endAt
+}
+
+func (sd *SelectionDispatcher) nextAssignment() (*Device, int) {
 	for _, device := range sd.Devices {
 		if device.IsFree() {
-			index := sd.Buf.FindOccupiedSlot(sd.Pointer)
-			if index == -1 {
-				return nil, 0
+			slot := sd.Buf.FindOccupiedSlot(sd.Pointer)
+			if slot == -1 {
+				break
 			}
-
-			req := sd.Buf.RemoveAt(index)
-			sd.Pointer = (index + 1) % len(sd.Buf.slots)
-			return device, device.Start(req, now, duration)
+			return device, slot
 		}
 	}
+	return nil, -1
+}
 
-	return nil, 0
+func (sd *SelectionDispatcher) startAssignment(device *Device, slot int, now, duration float64) (*Request, float64) {
+	request := sd.Buf.RemoveAt(slot)
+	sd.Pointer = (slot + 1) % len(sd.Buf.slots)
+	return request, device.Start(request, now, duration)
 }

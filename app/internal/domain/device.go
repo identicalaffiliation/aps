@@ -1,9 +1,10 @@
 package domain
 
 type Device struct {
-	ID    int // number of device
-	Curr  *Request
-	EndAt float64
+	ID       int // number of device
+	Curr     *Request
+	EndAt    float64
+	busyTime float64
 }
 
 func NewDevice(id int) *Device {
@@ -22,8 +23,10 @@ func (d *Device) Start(r *Request, now, duration float64) float64 {
 }
 
 func (d *Device) Finish(now float64) *Request {
-	d.Curr.MarkServed(now)
-	t := d.Curr
+	request := d.Curr
+	request.MarkServed(now)
+	d.busyTime += now - request.ServiceStartAt
 	d.Curr = nil
-	return t
+	d.EndAt = 0
+	return request
 }
